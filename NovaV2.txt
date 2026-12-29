@@ -1,0 +1,1329 @@
+--========================================================
+-- NOVA V2 | Roblox Studio | LocalScript - StarterPlayerScripts
+-- Outil de debug pour ta propre experience.
+--========================================================
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local MarketplaceService = game:GetService("MarketplaceService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- CONFIG
+local unloaded = false
+local walkSpeed, jumpPower = 16, 50
+local flySpeed, swimSpeed = 60, 24
+local flyEnabled, swimEnabled, espEnabled = false, false, false
+local aimEnabled, aimHeld, teamCheck = false, false, true
+local aimSmooth, aimRadius, maxDistance = 8, 140, 500
+
+local heldKeys = {}
+local connections = {}
+local playerConnections = {}
+local espObjects = {}
+
+local flyAttachment, flyVelocity, flyOrientation, flyConnection
+local swimVelocity, swimConnection, swimTrack, swimIdleTrack
+local aimTarget
+
+local C = {
+    bg = Color3.fromRGB(20,18,30),
+    panel = Color3.fromRGB(30,25,43),
+    sidebar = Color3.fromRGB(25,22,36),
+    purple = Color3.fromRGB(125,75,220),
+    text = Color3.fromRGB(230,220,245),
+    muted = Color3.fromRGB(155,140,180),
+    green = Color3.fromRGB(65,145,100),
+    red = Color3.fromRGB(130,45,65),
+    button = Color3.fromRGB(48,39,65)
+}
+
+local function track(connection)
+    table.insert(connections, connection)
+    return connection
+end
+
+local function corner(object, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius or 7)
+    c.Parent = object
+end
+
+local function label(parent, text, pos, size, textSize)
+    local item = Instance.new("TextLabel")
+    item.Position = pos
+    item.Size = size
+    item.BackgroundTransparency = 1
+    item.Text = text
+    item.TextColor3 = C.text
+    item.Font = Enum.Font.Gotham
+    item.TextSize = textSize or 12
+    item.TextXAlignment = Enum.TextXAlignment.Left
+    item.Parent = parent
+    return item
+end
+
+local function button(parent, text, pos, size)
+    local item = Instance.new("TextButton")
+    item.Position = pos
+    item.Size = size
+    item.BackgroundColor3 = C.button
+    item.BorderSizePixel = 0
+    item.Text = text
+    item.TextColor3 = C.text
+    item.Font = Enum.Font.GothamBold
+    item.TextSize = 12
+    item.Parent = parent
+    corner(item, 7)
+    return item
+end
+
+local function character()
+    return player.Character
+end
+
+local function humanoid()
+    local ch = character()
+    return ch and ch:FindFirstChildOfClass("Humanoid")
+end
+
+local function rootPart()
+    local ch = character()
+    return ch and ch:FindFirstChild("HumanoidRootPart")
+end
+
+local function applyMovement()
+    local h = humanoid()
+    if h then
+        h.WalkSpeed = walkSpeed
+        h.UseJumpPower = true
+        h.JumpPower = jumpPower
+    end
+end
+
+-- GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "NovaV3"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = playerGui
+
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.Size = UDim2.fromOffset(540, 390)
+main.Position = UDim2.new(0.5,-270,0.5,-195)
+main.BackgroundColor3 = C.bg
+main.BorderSizePixel = 0
+main.Parent = gui
+corner(main, 12)
+
+-- KEY SYSTEM: NOVA reste verrouille jusqu'a la saisie de la bonne cle.
+main.Visible = false
+
+local KEY = "linounotbased"
+local keyFrame = Instance.new("Frame")
+keyFrame.Name = "KeyGate"
+keyFrame.Size = UDim2.fromOffset(360, 220)
+keyFrame.Position = UDim2.new(0.5, -180, 0.5, -110)
+keyFrame.BackgroundColor3 = C.panel
+keyFrame.BorderSizePixel = 0
+keyFrame.Parent = gui
+corner(keyFrame, 12)
+
+local keyStroke = Instance.new("UIStroke")
+keyStroke.Color = C.purple
+keyStroke.Thickness = 1.5
+keyStroke.Parent = keyFrame
+
+local keyTitle = label(keyFrame, "NOVA V2 | ACCESS", UDim2.fromOffset(20, 18), UDim2.new(1, -40, 0, 30), 18)
+keyTitle.Font = Enum.Font.GothamBold
+keyTitle.TextXAlignment = Enum.TextXAlignment.Center
+
+local keyInfo = label(keyFrame, "Entre la cle pour deverrouiller NOVA.", UDim2.fromOffset(20, 57), UDim2.new(1, -40, 0, 24), 11)
+keyInfo.TextColor3 = C.muted
+keyInfo.TextXAlignment = Enum.TextXAlignment.Center
+
+local keyBox = Instance.new("TextBox")
+keyBox.Name = "KeyInput"
+keyBox.Position = UDim2.fromOffset(25, 94)
+keyBox.Size = UDim2.new(1, -50, 0, 38)
+keyBox.BackgroundColor3 = C.bg
+keyBox.BorderSizePixel = 0
+keyBox.Text = ""
+keyBox.PlaceholderText = "Entrez votre cle..."
+keyBox.PlaceholderColor3 = C.muted
+keyBox.TextColor3 = C.text
+keyBox.Font = Enum.Font.Gotham
+keyBox.TextSize = 13
+keyBox.ClearTextOnFocus = false
+keyBox.Parent = keyFrame
+corner(keyBox, 7)
+
+local keyStatus = label(keyFrame, "", UDim2.fromOffset(25, 137), UDim2.new(1, -50, 0, 20), 11)
+keyStatus.TextColor3 = C.red
+keyStatus.TextXAlignment = Enum.TextXAlignment.Center
+
+local keyButton = button(keyFrame, "VALIDER LA CLE", UDim2.fromOffset(25, 166), UDim2.new(1, -50, 0, 36))
+keyButton.BackgroundColor3 = C.purple
+
+local function validateKey()
+    if keyBox.Text == KEY then
+        keyStatus.Text = "Acces autorise."
+        keyStatus.TextColor3 = C.green
+        keyFrame.Visible = false
+        main.Visible = true
+    else
+        keyStatus.Text = "Cle incorrecte. Reessaie."
+        keyStatus.TextColor3 = C.red
+        keyBox.Text = ""
+        keyBox:CaptureFocus()
+    end
+end
+
+keyButton.MouseButton1Click:Connect(validateKey)
+keyBox.FocusLost:Connect(function(enterPressed)
+    if enterPressed then
+        validateKey()
+    end
+end)
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = C.purple
+stroke.Thickness = 1.5
+stroke.Parent = main
+
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1,0,0,48)
+header.BackgroundColor3 = Color3.fromRGB(38,29,58)
+header.BorderSizePixel = 0
+header.Active = true
+header.Parent = main
+corner(header, 12)
+
+local title = label(header, "NOVA V2", UDim2.fromOffset(16,0), UDim2.new(1,-32,1,0), 19)
+title.Font = Enum.Font.GothamBold
+
+local sidebar = Instance.new("Frame")
+sidebar.Position = UDim2.fromOffset(12,60)
+sidebar.Size = UDim2.fromOffset(145,318)
+sidebar.BackgroundColor3 = C.sidebar
+sidebar.BorderSizePixel = 0
+sidebar.Parent = main
+corner(sidebar, 8)
+
+label(sidebar, "CATÉGORIES", UDim2.fromOffset(12,12), UDim2.new(1,-24,0,25), 11).TextColor3 = C.muted
+
+local content = Instance.new("Frame")
+content.Position = UDim2.fromOffset(169,60)
+content.Size = UDim2.fromOffset(359,318)
+content.BackgroundColor3 = C.panel
+content.BorderSizePixel = 0
+content.Parent = main
+corner(content, 8)
+
+local pages, tabs = {}, {}
+local function page(name, scroll)
+    local p = Instance.new(scroll and "ScrollingFrame" or "Frame")
+    p.Name = name
+    p.Size = UDim2.fromScale(1,1)
+    p.BackgroundTransparency = 1
+    p.Visible = false
+    p.Parent = content
+    if scroll then
+        p.BorderSizePixel = 0
+        p.ScrollBarThickness = 5
+        p.ScrollBarImageColor3 = C.purple
+        p.CanvasSize = UDim2.new(0,0,0,460)
+    end
+    pages[name] = p
+    return p
+end
+
+local aimPage = page("Aimbot", true)
+local movePage = page("Mouvement", true)
+local visualPage = page("Visuel", true)
+local miscPage = page("Misc")
+local searchPage = page("SEARCHER", true)
+searchPage.CanvasSize = UDim2.new(0,0,0,0)
+
+local function showTab(name)
+    for n,p in pairs(pages) do p.Visible = (n == name) end
+    for n,b in pairs(tabs) do b.BackgroundColor3 = n == name and C.purple or C.button end
+end
+
+for i,name in ipairs({"Aimbot","Mouvement","Visuel","Misc","SEARCHER"}) do
+    local b = button(sidebar,name,UDim2.fromOffset(8,52+(i-1)*44),UDim2.new(1,-16,0,36))
+    tabs[name] = b
+    track(b.MouseButton1Click:Connect(function() showTab(name) end))
+end
+
+
+--========================================================
+-- SEARCHER : liste dynamique des joueurs
+--========================================================
+local searchHeader = label(searchPage, "PLAYER SEARCHER", UDim2.fromOffset(12, 8), UDim2.new(1,-24,0,22), 15)
+searchHeader.Font = Enum.Font.GothamBold
+
+local searchCount = label(searchPage, "Joueurs : 0", UDim2.new(1,-112,0,10), UDim2.fromOffset(94,18), 10)
+searchCount.TextXAlignment = Enum.TextXAlignment.Right
+searchCount.TextColor3 = C.muted
+
+local searchBox = Instance.new("TextBox")
+searchBox.Name = "PlayerSearchBox"
+searchBox.Position = UDim2.fromOffset(12, 36)
+searchBox.Size = UDim2.new(1,-24,0,30)
+searchBox.BackgroundColor3 = C.button
+searchBox.BorderSizePixel = 0
+searchBox.PlaceholderText = "Rechercher un pseudo..."
+searchBox.PlaceholderColor3 = C.muted
+searchBox.Text = ""
+searchBox.TextColor3 = C.text
+searchBox.Font = Enum.Font.Gotham
+searchBox.TextSize = 11
+searchBox.ClearTextOnFocus = false
+searchBox.Parent = searchPage
+corner(searchBox, 7)
+
+local playerList = Instance.new("Frame")
+playerList.Name = "PlayerList"
+playerList.Position = UDim2.fromOffset(12, 76)
+playerList.Size = UDim2.new(1,-24,0,0)
+playerList.BackgroundTransparency = 1
+playerList.Parent = searchPage
+
+local playerListLayout = Instance.new("UIListLayout")
+playerListLayout.Padding = UDim.new(0,7)
+playerListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+playerListLayout.Parent = playerList
+
+local searchCards = {}
+local sessionStarts = {}
+local assetPriceCache = {}
+
+local function formatSession(seconds)
+    seconds = math.max(0, math.floor(seconds))
+    local hours = math.floor(seconds / 3600)
+    local minutes = math.floor((seconds % 3600) / 60)
+    local secs = seconds % 60
+    if hours > 0 then
+        return string.format("%02dh %02dm %02ds", hours, minutes, secs)
+    end
+    return string.format("%02dm %02ds", minutes, secs)
+end
+
+local function estimatedAccountDate(accountAge)
+    local timestamp = os.time() - (accountAge * 86400)
+    return os.date("%d/%m/%Y", timestamp)
+end
+
+local function updateSearchFilter()
+    local query = string.lower(searchBox.Text)
+    for p, data in pairs(searchCards) do
+        if data.card and data.card.Parent then
+            local username = string.lower(p.Name)
+            local displayName = string.lower(p.DisplayName)
+            data.card.Visible = query == ""
+                or string.find(username, query, 1, true) ~= nil
+                or string.find(displayName, query, 1, true) ~= nil
+        end
+    end
+end
+
+local function getAvatarAssetIds(p)
+    local ids, seen = {}, {}
+    local function addId(value)
+        local id = tonumber(value)
+        if id and id > 0 and not seen[id] then
+            seen[id] = true
+            table.insert(ids, id)
+        end
+    end
+
+    local ch = p.Character
+    local h = ch and ch:FindFirstChildOfClass("Humanoid")
+    if not h then return ids end
+
+    local ok, description = pcall(function()
+        return h:GetAppliedDescription()
+    end)
+    if not ok or not description then return ids end
+
+    for _, property in ipairs({
+        "Shirt", "Pants", "GraphicTShirt", "Face", "Head", "Torso",
+        "LeftArm", "RightArm", "LeftLeg", "RightLeg"
+    }) do
+        local success, value = pcall(function() return description[property] end)
+        if success then addId(value) end
+    end
+
+    local accessoriesOk, accessories = pcall(function()
+        return description:GetAccessories(true)
+    end)
+    if accessoriesOk and type(accessories) == "table" then
+        for _, accessory in ipairs(accessories) do
+            addId(accessory.AssetId)
+        end
+    end
+
+    description:Destroy()
+    return ids
+end
+
+local function calculateAvatarPrice(p)
+    local ids = getAvatarAssetIds(p)
+    if #ids == 0 then return "Indisponible" end
+
+    local total, known, failed = 0, 0, 0
+    -- Limite les requêtes pour éviter de surcharger le service catalogue.
+    for index, assetId in ipairs(ids) do
+        if index > 25 then
+            failed += 1
+            break
+        end
+
+        local price = assetPriceCache[assetId]
+        if price == nil then
+            local ok, info = pcall(function()
+                return MarketplaceService:GetProductInfo(assetId, Enum.InfoType.Asset)
+            end)
+            if ok and info then
+                price = tonumber(info.PriceInRobux) or false
+            else
+                price = false
+            end
+            assetPriceCache[assetId] = price
+            task.wait(0.12)
+        end
+
+        if price ~= false and price ~= nil then
+            total += price
+            known += 1
+        else
+            failed += 1
+        end
+    end
+
+    if known == 0 then return "Indisponible" end
+    if failed > 0 then return "~" .. total .. " R$ (partiel)" end
+    return "~" .. total .. " R$"
+end
+
+local function refreshSearchCanvas()
+    task.defer(function()
+        if not searchPage.Parent then return end
+        local listHeight = playerListLayout.AbsoluteContentSize.Y
+        playerList.Size = UDim2.new(1,-24,0,listHeight)
+        searchPage.CanvasSize = UDim2.new(0, 0, 0, 84 + listHeight)
+        searchCount.Text = "Joueurs : " .. tostring(#Players:GetPlayers())
+    end)
+end
+
+local function createSearchCard(p)
+    if searchCards[p] then return end
+    sessionStarts[p] = sessionStarts[p] or os.clock()
+
+    local card = Instance.new("Frame")
+    card.Name = "Player_" .. tostring(p.UserId)
+    card.Size = UDim2.new(1,0,0,91)
+    card.BackgroundColor3 = C.button
+    card.BorderSizePixel = 0
+    card.LayoutOrder = p.UserId
+    card.Parent = playerList
+    corner(card, 7)
+
+    local avatar = Instance.new("ImageLabel")
+    avatar.Name = "Avatar"
+    avatar.Position = UDim2.fromOffset(7,8)
+    avatar.Size = UDim2.fromOffset(55,55)
+    avatar.BackgroundColor3 = C.panel
+    avatar.BorderSizePixel = 0
+    avatar.ScaleType = Enum.ScaleType.Crop
+    avatar.Parent = card
+    corner(avatar, 7)
+
+    local nameLabel = label(card, p.DisplayName .. "  @" .. p.Name, UDim2.fromOffset(70,6), UDim2.new(1,-78,0,17), 10)
+    nameLabel.Font = Enum.Font.GothamBold
+    nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local accountLabel = label(card, "Compte créé vers le " .. estimatedAccountDate(p.AccountAge), UDim2.fromOffset(70,25), UDim2.new(1,-78,0,14), 9)
+    accountLabel.TextColor3 = C.muted
+
+    local sessionLabel = label(card, "Présence suivie : 00m 00s", UDim2.fromOffset(70,42), UDim2.new(1,-78,0,14), 9)
+    sessionLabel.TextColor3 = C.text
+
+    local priceLabel = label(card, "Avatar : calcul du prix...", UDim2.fromOffset(70,59), UDim2.new(1,-78,0,14), 9)
+    priceLabel.TextColor3 = C.muted
+
+    searchCards[p] = {card=card, avatar=avatar, session=sessionLabel, price=priceLabel}
+
+    task.spawn(function()
+        local ok, image = pcall(function()
+            return Players:GetUserThumbnailAsync(
+                p.UserId, Enum.ThumbnailType.AvatarThumbnail, Enum.ThumbnailSize.Size150x150
+            )
+        end)
+        local data = searchCards[p]
+        if ok and data and data.avatar and data.avatar.Parent then
+            data.avatar.Image = image
+        end
+    end)
+
+    task.spawn(function()
+        local priceText = calculateAvatarPrice(p)
+        local data = searchCards[p]
+        if data and data.price and data.price.Parent then
+            data.price.Text = "Avatar : " .. priceText
+        end
+    end)
+
+    updateSearchFilter()
+    refreshSearchCanvas()
+end
+
+local function removeSearchCard(p)
+    local data = searchCards[p]
+    if data then
+        if data.card then data.card:Destroy() end
+        searchCards[p] = nil
+    end
+    sessionStarts[p] = nil
+    refreshSearchCanvas()
+end
+
+track(searchBox:GetPropertyChangedSignal("Text"):Connect(updateSearchFilter))
+track(playerListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(refreshSearchCanvas))
+
+for _, other in ipairs(Players:GetPlayers()) do
+    createSearchCard(other)
+end
+refreshSearchCanvas()
+
+task.spawn(function()
+    while not unloaded and gui.Parent do
+        for p, data in pairs(searchCards) do
+            if data.session and data.session.Parent then
+                local started = sessionStarts[p]
+                if started then
+                    data.session.Text = "Présence suivie : " .. formatSession(os.clock() - started)
+                end
+            end
+        end
+        task.wait(1)
+    end
+end)
+
+-- Reusable slider
+local function slider(parent, text, y, minValue, maxValue, initial, callback)
+    local titleLabel = label(parent,text.." : "..initial,UDim2.fromOffset(14,y),UDim2.new(1,-28,0,22),12)
+    local bar = Instance.new("Frame")
+    bar.Position = UDim2.fromOffset(14,y+32)
+    bar.Size = UDim2.new(1,-28,0,8)
+    bar.BackgroundColor3 = Color3.fromRGB(65,55,80)
+    bar.BorderSizePixel = 0
+    bar.Active = true
+    bar.Parent = parent
+    corner(bar,8)
+
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new((initial-minValue)/(maxValue-minValue),0,1,0)
+    fill.BackgroundColor3 = C.purple
+    fill.BorderSizePixel = 0
+    fill.Parent = bar
+    corner(fill,8)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.fromOffset(16,16)
+    knob.AnchorPoint = Vector2.new(.5,.5)
+    knob.Position = UDim2.new((initial-minValue)/(maxValue-minValue),0,.5,0)
+    knob.BackgroundColor3 = C.text
+    knob.BorderSizePixel = 0
+    knob.Parent = bar
+    corner(knob,10)
+
+    local dragging = false
+    local function setValue(x)
+        local width = bar.AbsoluteSize.X
+        if width <= 0 then return end
+        local pct = math.clamp((x-bar.AbsolutePosition.X)/width,0,1)
+        local value = math.floor(minValue+pct*(maxValue-minValue)+.5)
+        local normalized = (value-minValue)/(maxValue-minValue)
+        fill.Size = UDim2.new(normalized,0,1,0)
+        knob.Position = UDim2.new(normalized,0,.5,0)
+        titleLabel.Text = text.." : "..value
+        callback(value)
+    end
+    local function begin(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            setValue(input.Position.X)
+        end
+    end
+    track(bar.InputBegan:Connect(begin))
+    track(knob.InputBegan:Connect(begin))
+    track(UIS.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            setValue(input.Position.X)
+        end
+    end))
+    track(UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+    end))
+end
+
+-- AIM ASSIST (local debug tool)
+label(aimPage,"AIM ASSIST",UDim2.fromOffset(14,10),UDim2.new(1,-28,0,25),16).Font = Enum.Font.GothamBold
+label(aimPage,"Maintiens le clic droit pour suivre une cible.",UDim2.fromOffset(14,36),UDim2.new(1,-28,0,30),11).TextColor3 = C.muted
+
+local aimButton = button(aimPage,"AIM ASSIST : OFF",UDim2.fromOffset(14,76),UDim2.new(1,-28,0,38))
+local teamButton = button(aimPage,"TEAM CHECK : ON",UDim2.fromOffset(14,122),UDim2.new(1,-28,0,34))
+teamButton.BackgroundColor3 = C.green
+
+local aimCircle = Instance.new("Frame")
+aimCircle.Name = "AimCircle"
+aimCircle.AnchorPoint = Vector2.new(.5,.5)
+aimCircle.Size = UDim2.fromOffset(aimRadius*2,aimRadius*2)
+aimCircle.BackgroundTransparency = 1
+aimCircle.Visible = false
+aimCircle.ZIndex = 20
+aimCircle.Parent = gui
+corner(aimCircle,1000)
+local circleStroke = Instance.new("UIStroke")
+circleStroke.Color = C.purple
+circleStroke.Thickness = 1.5
+circleStroke.Parent = aimCircle
+
+slider(aimPage,"Smooth",168,1,20,aimSmooth,function(v) aimSmooth = v end)
+slider(aimPage,"Rayon",230,40,300,aimRadius,function(v)
+    aimRadius = v
+    aimCircle.Size = UDim2.fromOffset(v*2,v*2)
+end)
+
+local function isAlly(other)
+    return teamCheck and player.Team ~= nil and other.Team ~= nil and player.Team == other.Team
+end
+
+local function findAimTarget()
+    local camera = workspace.CurrentCamera
+    if not camera then return nil end
+    local mouse = UIS:GetMouseLocation()
+    local best, bestDistance = nil, aimRadius
+    for _,other in ipairs(Players:GetPlayers()) do
+        if other ~= player and not isAlly(other) then
+            local ch = other.Character
+            local h = ch and ch:FindFirstChildOfClass("Humanoid")
+            local head = ch and ch:FindFirstChild("Head")
+            if h and h.Health > 0 and head then
+                local point, visible = camera:WorldToViewportPoint(head.Position)
+                if visible and point.Z > 0 then
+                    local distance = (Vector2.new(point.X,point.Y)-mouse).Magnitude
+                    if distance < bestDistance then bestDistance, best = distance, other end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function setAim(enabled)
+    aimEnabled = enabled
+    aimTarget = nil
+    aimButton.Text = enabled and "AIM ASSIST : ON" or "AIM ASSIST : OFF"
+    aimButton.BackgroundColor3 = enabled and C.green or C.button
+    aimCircle.Visible = enabled
+end
+track(aimButton.MouseButton1Click:Connect(function() setAim(not aimEnabled) end))
+track(teamButton.MouseButton1Click:Connect(function()
+    teamCheck = not teamCheck
+    teamButton.Text = teamCheck and "TEAM CHECK : ON" or "TEAM CHECK : OFF"
+    teamButton.BackgroundColor3 = teamCheck and C.green or C.button
+    if aimTarget and isAlly(aimTarget) then aimTarget = nil end
+end))
+track(UIS.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then
+        aimHeld = true
+        if aimEnabled then aimTarget = findAimTarget() end
+    end
+end))
+track(UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then aimHeld = false; aimTarget = nil end
+end))
+track(RunService.RenderStepped:Connect(function()
+    if aimEnabled then
+        local mouse = UIS:GetMouseLocation()
+        aimCircle.Position = UDim2.fromOffset(mouse.X,mouse.Y)
+    end
+    if not aimEnabled or not aimHeld then return end
+    local camera = workspace.CurrentCamera
+    local ch = aimTarget and aimTarget.Character
+    local h = ch and ch:FindFirstChildOfClass("Humanoid")
+    local head = ch and ch:FindFirstChild("Head")
+    if not aimTarget or not aimTarget.Parent or isAlly(aimTarget) or not h or h.Health <= 0 or not head then
+        aimTarget = findAimTarget()
+        ch = aimTarget and aimTarget.Character
+        h = ch and ch:FindFirstChildOfClass("Humanoid")
+        head = ch and ch:FindFirstChild("Head")
+    end
+    if camera and head and h and h.Health > 0 then
+        local targetFrame = CFrame.lookAt(camera.CFrame.Position,head.Position)
+        camera.CFrame = camera.CFrame:Lerp(targetFrame,math.clamp(1/aimSmooth,.03,1))
+    end
+end))
+
+-- MOVEMENT
+label(movePage,"MOUVEMENT",UDim2.fromOffset(14,10),UDim2.new(1,-28,0,25),16).Font = Enum.Font.GothamBold
+label(movePage,"Déplacement et contrôles du personnage.",UDim2.fromOffset(14,36),UDim2.new(1,-28,0,22),11).TextColor3 = C.muted
+slider(movePage,"Vitesse",65,16,100,walkSpeed,function(v) walkSpeed=v; applyMovement() end)
+slider(movePage,"Puissance du saut",125,0,150,jumpPower,function(v) jumpPower=v; applyMovement() end)
+slider(movePage,"Vitesse Fly",185,20,180,flySpeed,function(v) flySpeed=v end)
+local flyButton = button(movePage,"FLY : OFF (E)",UDim2.fromOffset(14,245),UDim2.new(1,-28,0,38))
+label(movePage,"SWIM : nage animée",UDim2.fromOffset(14,294),UDim2.new(1,-28,0,22),12).Font = Enum.Font.GothamBold
+slider(movePage,"Vitesse Swim",320,10,100,swimSpeed,function(v) swimSpeed=v end)
+local swimButton = button(movePage,"SWIM : OFF",UDim2.fromOffset(14,390),UDim2.new(1,-28,0,38))
+movePage.CanvasSize = UDim2.new(0,0,0,445)
+
+local function stopSwimTracks()
+    if swimTrack then pcall(function() swimTrack:Stop(.15) end); swimTrack:Destroy(); swimTrack=nil end
+    if swimIdleTrack then pcall(function() swimIdleTrack:Stop(.15) end); swimIdleTrack:Destroy(); swimIdleTrack=nil end
+end
+
+local function loadSwimTracks(ch,h)
+    stopSwimTracks()
+    local animator = h:FindFirstChildOfClass("Animator")
+    if not animator then
+        animator = Instance.new("Animator")
+        animator.Parent = h
+    end
+
+    -- Utilise d'abord les animations fournies par le script Animate du personnage.
+    local animate = ch:FindFirstChild("Animate")
+    local swimAnim, idleAnim
+    if animate then
+        for _,obj in ipairs(animate:GetDescendants()) do
+            if obj:IsA("Animation") then
+                local n = string.lower(obj.Name)
+                if n == "swim" then swimAnim = obj end
+                if n == "swimidle" then idleAnim = obj end
+            end
+        end
+    end
+
+    -- Identifiants de secours : remplace-les par les IDs de nage autorisés
+    -- de ton expérience si ton avatar utilise un pack d'animations personnalisé.
+    if not swimAnim then
+        swimAnim = Instance.new("Animation")
+        swimAnim.AnimationId = "rbxassetid://913402848"
+    end
+    if not idleAnim then
+        idleAnim = Instance.new("Animation")
+        idleAnim.AnimationId = "rbxassetid://913389285"
+    end
+
+    local ok1,track1 = pcall(function() return animator:LoadAnimation(swimAnim) end)
+    local ok2,track2 = pcall(function() return animator:LoadAnimation(idleAnim) end)
+    if ok1 then
+        swimTrack = track1
+        swimTrack.Priority = Enum.AnimationPriority.Action
+        swimTrack.Looped = true
+    end
+    if ok2 then
+        swimIdleTrack = track2
+        swimIdleTrack.Priority = Enum.AnimationPriority.Action
+        swimIdleTrack.Looped = true
+    end
+end
+
+local function playSwimAnimation(moving)
+    local wanted = moving and swimTrack or swimIdleTrack
+    local other = moving and swimIdleTrack or swimTrack
+    if other and other.IsPlaying then other:Stop(.2) end
+    if wanted and not wanted.IsPlaying then wanted:Play(.2,1,1) end
+end
+
+local function destroyFly()
+    if flyConnection then flyConnection:Disconnect(); flyConnection=nil end
+    if flyVelocity then flyVelocity:Destroy(); flyVelocity=nil end
+    if flyOrientation then flyOrientation:Destroy(); flyOrientation=nil end
+    if flyAttachment then flyAttachment:Destroy(); flyAttachment=nil end
+    flyEnabled = false
+    flyButton.Text = "FLY : OFF (E)"
+    flyButton.BackgroundColor3 = C.button
+end
+
+local function destroySwim()
+    if swimConnection then swimConnection:Disconnect(); swimConnection=nil end
+    if swimVelocity then swimVelocity:Destroy(); swimVelocity=nil end
+    stopSwimTracks()
+    swimEnabled = false
+    swimButton.Text = "SWIM : OFF"
+    swimButton.BackgroundColor3 = C.button
+end
+
+local function restoreHumanoid()
+    local h = humanoid()
+    if h then
+        h.PlatformStand = false
+        h.AutoRotate = true
+        h:ChangeState(Enum.HumanoidStateType.GettingUp)
+    end
+end
+
+local function stopAllMovers()
+    destroyFly()
+    destroySwim()
+    restoreHumanoid()
+end
+
+local function startFly()
+    local ch, h, root = character(), humanoid(), rootPart()
+    if not ch or not h or not root or unloaded then return end
+    if swimEnabled then destroySwim() end
+    heldKeys = {}
+    h.PlatformStand = false
+    h.AutoRotate = false
+    h:ChangeState(Enum.HumanoidStateType.Physics)
+
+    local attachment = Instance.new("Attachment")
+    attachment.Name = "NovaFlyAttachment"
+    attachment.Parent = root
+    flyAttachment = attachment
+
+    local velocity = Instance.new("LinearVelocity")
+    velocity.Name = "NovaFlyVelocity"
+    velocity.Attachment0 = attachment
+    velocity.RelativeTo = Enum.ActuatorRelativeTo.World
+    velocity.MaxForce = math.huge
+    velocity.VectorVelocity = Vector3.zero
+    velocity.Parent = root
+    flyVelocity = velocity
+
+    local orientation = Instance.new("AlignOrientation")
+    orientation.Name = "NovaFlyOrientation"
+    orientation.Attachment0 = attachment
+    orientation.Mode = Enum.OrientationAlignmentMode.OneAttachment
+    orientation.MaxTorque = math.huge
+    orientation.Responsiveness = 20
+    orientation.Parent = root
+    flyOrientation = orientation
+
+    flyEnabled = true
+    flyButton.Text = "FLY : ON (E)"
+    flyButton.BackgroundColor3 = C.green
+
+    flyConnection = RunService.Heartbeat:Connect(function()
+        if unloaded or not root.Parent or player.Character ~= ch then destroyFly(); restoreHumanoid(); return end
+        local camera = workspace.CurrentCamera
+        if not camera then velocity.VectorVelocity = Vector3.zero; return end
+        local look, right = camera.CFrame.LookVector, camera.CFrame.RightVector
+        local direction = Vector3.zero
+        if heldKeys.W or heldKeys.Z then direction += look end
+        if heldKeys.S then direction -= look end
+        if heldKeys.D then direction += right end
+        if heldKeys.A or heldKeys.Q then direction -= right end
+        if heldKeys.Space then direction += Vector3.yAxis end
+        if heldKeys.LeftControl then direction -= Vector3.yAxis end
+        if direction.Magnitude > 1 then direction = direction.Unit end
+        velocity.VectorVelocity = direction * flySpeed
+        orientation.CFrame = CFrame.lookAt(root.Position,root.Position+look)
+    end)
+end
+
+-- Swim is an air-swim controller with a looping swim animation.
+-- In water, Roblox's own Swimming state and water physics remain in control.
+local function startSwim()
+    local ch, h, root = character(), humanoid(), rootPart()
+    if not ch or not h or not root or unloaded then return end
+    if flyEnabled then destroyFly() end
+    heldKeys = {}
+
+    h.PlatformStand = false
+    h.AutoRotate = false
+    h:ChangeState(Enum.HumanoidStateType.Freefall)
+    loadSwimTracks(ch,h)
+
+    local velocity = Instance.new("LinearVelocity")
+    local attachment = root:FindFirstChild("RootAttachment")
+    if not attachment then
+        attachment = Instance.new("Attachment")
+        attachment.Name = "NovaSwimAttachment"
+        attachment.Parent = root
+    end
+    velocity.Name = "NovaSwimVelocity"
+    velocity.Attachment0 = attachment
+    velocity.RelativeTo = Enum.ActuatorRelativeTo.World
+    velocity.MaxForce = 100000
+    velocity.VectorVelocity = Vector3.zero
+    velocity.Parent = root
+    swimVelocity = velocity
+
+    swimEnabled = true
+    swimButton.Text = "SWIM : ON"
+    swimButton.BackgroundColor3 = C.green
+    playSwimAnimation(false)
+
+    local lastMoving = false
+    swimConnection = RunService.Heartbeat:Connect(function()
+        if unloaded or not root.Parent or player.Character ~= ch or h.Health <= 0 then
+            destroySwim()
+            restoreHumanoid()
+            return
+        end
+        local camera = workspace.CurrentCamera
+        if not camera then velocity.VectorVelocity = Vector3.zero; return end
+
+        local direction = Vector3.zero
+        local look, right = camera.CFrame.LookVector, camera.CFrame.RightVector
+        if heldKeys.W or heldKeys.Z then direction += look end
+        if heldKeys.S then direction -= look end
+        if heldKeys.D then direction += right end
+        if heldKeys.A or heldKeys.Q then direction -= right end
+        if heldKeys.Space then direction += Vector3.yAxis end
+        if heldKeys.LeftControl then direction -= Vector3.yAxis end
+        if direction.Magnitude > 1 then direction = direction.Unit end
+
+        velocity.VectorVelocity = direction * swimSpeed
+        local moving = direction.Magnitude > .05
+        if moving ~= lastMoving then
+            lastMoving = moving
+            playSwimAnimation(moving)
+        end
+    end)
+end
+
+local function toggleFly()
+    if unloaded then return end
+    if flyEnabled then destroyFly(); restoreHumanoid() else startFly() end
+end
+local function toggleSwim()
+    if unloaded then return end
+    if swimEnabled then destroySwim(); restoreHumanoid() else startSwim() end
+end
+track(flyButton.MouseButton1Click:Connect(toggleFly))
+track(swimButton.MouseButton1Click:Connect(toggleSwim))
+
+track(UIS.InputBegan:Connect(function(input,processed)
+    if unloaded or input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+    if input.KeyCode == Enum.KeyCode.E then
+        if not UIS:GetFocusedTextBox() then toggleFly() end
+        return
+    end
+    if not processed then heldKeys[input.KeyCode.Name] = true end
+end))
+track(UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Keyboard then heldKeys[input.KeyCode.Name] = false end
+end))
+
+-- VISUAL / ESP
+label(visualPage,"PLAYER ESP",UDim2.fromOffset(14,10),UDim2.new(1,-28,0,25),16).Font = Enum.Font.GothamBold
+label(visualPage,"Repères visuels des joueurs de ton expérience.",UDim2.fromOffset(14,36),UDim2.new(1,-28,0,24),11).TextColor3 = C.muted
+local espButton = button(visualPage,"ESP : OFF",UDim2.fromOffset(14,70),UDim2.new(1,-28,0,38))
+
+-- HEADLESS + KORBLOX : effet visuel local sur le personnage.
+local headlessKorbloxEnabled = false
+local appearanceOriginals = {}
+
+local function restoreHeadlessKorblox()
+    for instance, values in pairs(appearanceOriginals) do
+        if instance and instance.Parent then
+            if instance:IsA("BasePart") then
+                instance.LocalTransparencyModifier = values.transparency
+            elseif instance:IsA("Decal") or instance:IsA("Texture") then
+                instance.Transparency = values.transparency
+            end
+        end
+    end
+    table.clear(appearanceOriginals)
+end
+
+local function applyHeadlessKorblox()
+    local ch = character()
+    if not ch then return end
+
+    local function hideInstance(instance)
+        if instance:IsA("BasePart") then
+            if appearanceOriginals[instance] == nil then
+                appearanceOriginals[instance] = {
+                    transparency = instance.LocalTransparencyModifier
+                }
+            end
+            instance.LocalTransparencyModifier = 1
+        elseif instance:IsA("Decal") or instance:IsA("Texture") then
+            if appearanceOriginals[instance] == nil then
+                appearanceOriginals[instance] = {
+                    transparency = instance.Transparency
+                }
+            end
+            instance.Transparency = 1
+        end
+    end
+
+    -- Headless : cache la tête et ses éléments visuels (visage, etc.).
+    local head = ch:FindFirstChild("Head")
+    if head then
+        hideInstance(head)
+        for _, item in ipairs(head:GetDescendants()) do
+            hideInstance(item)
+        end
+    end
+
+    -- Korblox : masque la jambe gauche, compatible R6 et R15.
+    local leftLegNames = {
+        ["Left Leg"] = true,
+        ["LeftUpperLeg"] = true,
+        ["LeftLowerLeg"] = true,
+        ["LeftFoot"] = true
+    }
+
+    for _, item in ipairs(ch:GetDescendants()) do
+        if item:IsA("BasePart") and leftLegNames[item.Name] then
+            hideInstance(item)
+        end
+    end
+end
+
+local headlessKorbloxButton = button(
+    visualPage,
+    "HEADLESS + KORBLOX : OFF",
+    UDim2.fromOffset(14,120),
+    UDim2.new(1,-28,0,38)
+)
+
+track(headlessKorbloxButton.MouseButton1Click:Connect(function()
+    headlessKorbloxEnabled = not headlessKorbloxEnabled
+
+    if headlessKorbloxEnabled then
+        applyHeadlessKorblox()
+    else
+        restoreHeadlessKorblox()
+    end
+
+    headlessKorbloxButton.Text = headlessKorbloxEnabled
+        and "HEADLESS + KORBLOX : ON"
+        or "HEADLESS + KORBLOX : OFF"
+    headlessKorbloxButton.BackgroundColor3 = headlessKorbloxEnabled
+        and C.green
+        or C.button
+end))
+
+local distanceLabel = label(visualPage,"Distance ESP : "..maxDistance.." studs",UDim2.fromOffset(14,174),UDim2.new(1,-28,0,20),12)
+slider(visualPage,"Distance",204,0,1000,maxDistance,function(v) maxDistance=v; distanceLabel.Text="Distance ESP : "..v.." studs" end)
+
+local function removeESP(other)
+    local data = espObjects[other]
+    if not data then return end
+    if data.highlight then data.highlight:Destroy() end
+    if data.billboard then data.billboard:Destroy() end
+    espObjects[other] = nil
+end
+
+local function createESP(other)
+    if other == player then return end
+    local ch = other.Character
+    local head = ch and ch:FindFirstChild("Head")
+    if not ch or not head then return end
+    removeESP(other)
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "NovaHighlight"
+    highlight.Adornee = ch
+    highlight.FillColor = C.purple
+    highlight.OutlineColor = Color3.fromRGB(220,190,255)
+    highlight.FillTransparency = .65
+    highlight.Parent = ch
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "NovaPlayerTag"
+    billboard.Adornee = head
+    billboard.Size = UDim2.fromOffset(150,32)
+    billboard.StudsOffset = Vector3.new(0,2.5,0)
+    billboard.AlwaysOnTop = true
+    billboard.Parent = playerGui
+
+    local name = Instance.new("TextLabel")
+    name.Size = UDim2.fromScale(1,1)
+    name.BackgroundTransparency = 1
+    name.Text = other.DisplayName
+    name.TextColor3 = C.text
+    name.TextStrokeTransparency = .3
+    name.Font = Enum.Font.GothamBold
+    name.TextSize = 13
+    name.Parent = billboard
+
+    espObjects[other] = {highlight=highlight,billboard=billboard}
+end
+
+local function updateESP()
+    local myRoot = rootPart()
+    for _,other in ipairs(Players:GetPlayers()) do
+        if other ~= player then
+            local ch = other.Character
+            local root = ch and ch:FindFirstChild("HumanoidRootPart")
+            local head = ch and ch:FindFirstChild("Head")
+            if not espEnabled or not myRoot or not root or not head then
+                local data = espObjects[other]
+                if data then data.highlight.Enabled=false; data.billboard.Enabled=false end
+                if espEnabled and (not root or not head) then removeESP(other) end
+            else
+                local data = espObjects[other]
+                if not data or data.highlight.Adornee ~= ch or data.billboard.Adornee ~= head then
+                    createESP(other)
+                    data = espObjects[other]
+                end
+                if data then
+                    local visible = (root.Position-myRoot.Position).Magnitude <= maxDistance
+                    data.highlight.Enabled = visible
+                    data.billboard.Enabled = visible
+                end
+            end
+        end
+    end
+end
+
+track(espButton.MouseButton1Click:Connect(function()
+    espEnabled = not espEnabled
+    espButton.Text = espEnabled and "ESP : ON" or "ESP : OFF"
+    espButton.BackgroundColor3 = espEnabled and C.green or C.button
+    updateESP()
+end))
+
+-- MISC
+label(miscPage,"MISC",UDim2.fromOffset(14,10),UDim2.new(1,-28,0,25),16).Font = Enum.Font.GothamBold
+label(miscPage,"Informations générales.",UDim2.fromOffset(14,36),UDim2.new(1,-28,0,20),11).TextColor3 = C.muted
+
+-- NOCLIP : désactive les collisions du personnage local.
+local noclipEnabled = false
+local noclipConnection = nil
+local originalCollisions = {}
+local noclipButton -- Déclaration anticipée pour que les fonctions utilisent bien ce bouton local.
+
+local function restoreNoclipCollisions()
+    for part, oldValue in pairs(originalCollisions) do
+        if part and part.Parent then
+            part.CanCollide = oldValue
+        end
+    end
+    table.clear(originalCollisions)
+end
+
+local function stopNoclip()
+    noclipEnabled = false
+
+    if noclipConnection then
+        noclipConnection:Disconnect()
+        noclipConnection = nil
+    end
+
+    restoreNoclipCollisions()
+
+    if noclipButton and noclipButton.Parent then
+        noclipButton.Text = "NOCLIP : OFF"
+        noclipButton.BackgroundColor3 = C.button
+    end
+end
+
+local function startNoclip()
+    local ch = character()
+    if not ch or unloaded then return end
+
+    noclipEnabled = true
+    noclipButton.Text = "NOCLIP : ON"
+    noclipButton.BackgroundColor3 = C.green
+
+    local function disableCharacterCollisions()
+        if not noclipEnabled or unloaded then return end
+
+        local currentCharacter = character()
+        if not currentCharacter then return end
+
+        for _, part in ipairs(currentCharacter:GetDescendants()) do
+            if part:IsA("BasePart") then
+                if originalCollisions[part] == nil then
+                    originalCollisions[part] = part.CanCollide
+                end
+                part.CanCollide = false
+            end
+        end
+    end
+
+    disableCharacterCollisions()
+    noclipConnection = RunService.Stepped:Connect(disableCharacterCollisions)
+end
+
+noclipButton = button(
+    miscPage,
+    "NOCLIP : OFF",
+    UDim2.fromOffset(14,75),
+    UDim2.new(1,-28,0,38)
+)
+
+track(noclipButton.MouseButton1Click:Connect(function()
+    if noclipEnabled then
+        stopNoclip()
+    else
+        startNoclip()
+    end
+end))
+
+-- TELEPORT CURSEUR : Ctrl gauche + clic gauche
+local clickTeleportEnabled = false
+
+local clickTeleportButton = button(
+    miscPage,
+    "CLICK TELEPORT : OFF",
+    UDim2.fromOffset(14,125),
+    UDim2.new(1,-28,0,38)
+)
+
+track(clickTeleportButton.MouseButton1Click:Connect(function()
+    clickTeleportEnabled = not clickTeleportEnabled
+    clickTeleportButton.Text = clickTeleportEnabled and "CLICK TELEPORT : ON" or "CLICK TELEPORT : OFF"
+    clickTeleportButton.BackgroundColor3 = clickTeleportEnabled and C.green or C.button
+end))
+
+track(UIS.InputBegan:Connect(function(input, processed)
+    if unloaded or processed or not clickTeleportEnabled then return end
+    if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+    if not UIS:IsKeyDown(Enum.KeyCode.LeftControl) then return end
+
+    local ch = character()
+    local root = rootPart()
+    local camera = workspace.CurrentCamera
+    if not ch or not root or not camera then return end
+
+    local mousePosition = UIS:GetMouseLocation()
+    local ray = camera:ViewportPointToRay(mousePosition.X, mousePosition.Y)
+
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    rayParams.FilterDescendantsInstances = {ch}
+    rayParams.IgnoreWater = false
+
+    local result = workspace:Raycast(ray.Origin, ray.Direction * 1000, rayParams)
+    if result then
+        root.CFrame = CFrame.new(result.Position + Vector3.new(0,3,0)) * root.CFrame.Rotation
+    end
+end))
+
+local countButton = button(miscPage,"Joueurs connectés : "..#Players:GetPlayers(),UDim2.fromOffset(14,175),UDim2.new(1,-28,0,38))
+local unloadButton = button(miscPage,"UNLOAD NOVA",UDim2.fromOffset(14,225),UDim2.new(1,-28,0,38))
+unloadButton.BackgroundColor3 = C.red
+
+local function updateCount()
+    countButton.Text = "Joueurs connectés : "..#Players:GetPlayers()
+end
+
+local function setupPlayer(other)
+    if other == player then return end
+    if playerConnections[other] then playerConnections[other]:Disconnect() end
+    createSearchCard(other)
+    playerConnections[other] = other.CharacterAdded:Connect(function()
+        task.wait(.5)
+        if not unloaded then
+            updateESP()
+            local data = searchCards[other]
+            if data then
+                data.price.Text = "Avatar : calcul du prix..."
+                task.spawn(function()
+                    local priceText = calculateAvatarPrice(other)
+                    local current = searchCards[other]
+                    if current and current.price and current.price.Parent then
+                        current.price.Text = "Avatar : " .. priceText
+                    end
+                end)
+            end
+        end
+    end)
+end
+
+for _,other in ipairs(Players:GetPlayers()) do setupPlayer(other) end
+track(Players.PlayerAdded:Connect(function(other)
+    sessionStarts[other] = os.clock()
+    setupPlayer(other)
+    updateCount()
+    refreshSearchCanvas()
+end))
+track(Players.PlayerRemoving:Connect(function(other)
+    removeESP(other)
+    removeSearchCard(other)
+    if playerConnections[other] then playerConnections[other]:Disconnect(); playerConnections[other]=nil end
+    updateCount()
+    refreshSearchCanvas()
+end))
+
+-- Draggable header
+local dragging, dragStart, startPosition = false, nil, nil
+track(header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPosition = main.Position
+    end
+end))
+track(UIS.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position-dragStart
+        main.Position = UDim2.new(startPosition.X.Scale,startPosition.X.Offset+delta.X,startPosition.Y.Scale,startPosition.Y.Offset+delta.Y)
+    end
+end))
+track(UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging=false end
+end))
+
+track(UIS.InputBegan:Connect(function(input,processed)
+    if not processed and not unloaded and input.KeyCode == Enum.KeyCode.Insert then
+        main.Visible = not main.Visible
+    end
+end))
+
+local function unload()
+    if unloaded then return end
+    unloaded = true
+    aimEnabled, aimHeld, aimTarget, espEnabled = false, false, nil, false
+    aimCircle:Destroy()
+    stopNoclip()
+    headlessKorbloxEnabled = false
+    restoreHeadlessKorblox()
+    stopAllMovers()
+    for _,connection in ipairs(connections) do connection:Disconnect() end
+    table.clear(connections)
+    for other,connection in pairs(playerConnections) do
+        connection:Disconnect()
+        playerConnections[other] = nil
+    end
+    for other in pairs(espObjects) do removeESP(other) end
+    gui:Destroy()
+end
+track(unloadButton.MouseButton1Click:Connect(unload))
+
+-- INIT
+showTab("Aimbot")
+applyMovement()
+updateCount()
+updateESP()
+
+track(player.CharacterAdded:Connect(function()
+    stopNoclip()
+
+    -- Nettoie les références de l'ancien personnage sans désactiver l'option.
+    restoreHeadlessKorblox()
+
+    task.wait(.5)
+    if unloaded then return end
+
+    -- Réapplique automatiquement l'effet sur le nouveau personnage après respawn.
+    if headlessKorbloxEnabled then
+        applyHeadlessKorblox()
+    end
+
+    stopAllMovers()
+    applyMovement()
+    updateESP()
+end))
+
+task.spawn(function()
+    while not unloaded and gui.Parent do
+        updateESP()
+        task.wait(.2)
+    end
+end)
